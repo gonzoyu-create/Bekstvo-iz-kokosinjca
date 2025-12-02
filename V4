@@ -1,0 +1,587 @@
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { Trophy, Heart, Star } from 'lucide-react';
+
+const ChickenEscapeGame = () => {
+  const canvasRef = useRef(null);
+  const [gameState, setGameState] = useState('menu');
+  const [level, setLevel] = useState(1);
+  const [score, setScore] = useState(0);
+  const [lives, setLives] = useState(3);
+  const [timeLeft, setTimeLeft] = useState(30);
+  const [caughtChickens, setCaughtChickens] = useState(0);
+  const [chickenGoal, setChickenGoal] = useState(5);
+
+  const gameRef = useRef({
+    player: { x: 400, y: 500, width: 50, height: 60, speed: 5 },
+    chickens: [],
+    obstacles: [],
+    particles: [],
+    keys: {},
+    frame: 0,
+    cage: { x: 50, y: 50, width: 100, height: 80 },
+    exits: []
+  });
+
+  const levels = [
+    { chickens: 5, speed: 2, time: 30, obstacles: 2 },
+    { chickens: 7, speed: 2.5, time: 35, obstacles: 3 },
+    { chickens: 9, speed: 3, time: 40, obstacles: 4 },
+    { chickens: 12, speed: 3.5, time: 45, obstacles: 5 },
+    { chickens: 15, speed: 4, time: 50, obstacles: 6 }
+  ];
+
+  const initLevel = useCallback((lvl) => {
+    const game = gameRef.current;
+    const levelData = levels[Math.min(lvl - 1, levels.length - 1)];
+    
+    game.player = { x: 400, y: 500, width: 50, height: 60, speed: 5, holding: null };
+    game.chickens = [];
+    game.obstacles = [];
+    game.particles = [];
+    game.frame = 0;
+
+    // Create cage
+    game.cage = { x: 50, y: 50, width: 100, height: 80 };
+
+    // Create exits
+    game.exits = [
+      { x: 750, y: 550, width: 40, height: 40 },
+      { x: 10, y: 550, width: 40, height: 40 }
+    ];
+
+    // Create obstacles (fences)
+    for (let i = 0; i < levelData.obstacles; i++) {
+      game.obstacles.push({
+        x: 150 + Math.random() * 500,
+        y: 150 + Math.random() * 300,
+        width: 60 + Math.random() * 40,
+        height: 20
+      });
+    }
+
+    // Create chickens
+    for (let i = 0; i < levelData.chickens; i++) {
+      game.chickens.push({
+        x: 100 + Math.random() * 600,
+        y: 150 + Math.random() * 300,
+        width: 30,
+        height: 30,
+        vx: (Math.random() - 0.5) * levelData.speed,
+        vy: (Math.random() - 0.5) * levelData.speed,
+        speed: levelData.speed,
+        scared: false,
+        escaped: false,
+        caught: false,
+        color: `hsl(${Math.random() * 60 + 30}, 80%, 60%)`
+      });
+    }
+
+    setChickenGoal(levelData.chickens);
+    setTimeLeft(levelData.time);
+    setCaughtChickens(0);
+  }, []);
+
+  const startGame = () => {
+    setGameState('playing');
+    setLevel(1);
+    setScore(0);
+    setLives(3);
+    initLevel(1);
+  };
+
+  const nextLevel = () => {
+    const newLevel = level + 1;
+    setLevel(newLevel);
+    setGameState('playing');
+    initLevel(newLevel);
+  };
+
+  useEffect(() => {
+    if (gameState !== 'playing') return;
+
+    const canvas = canvasRef.current;
+    const ctx = canvas.getContext('2d');
+    const game = gameRef.current;
+
+    canvas.width = 800;
+    canvas.height = 600;
+
+    let timerInterval = setInterval(() => {
+      setTimeLeft(t => {
+        if (t <= 1) {
+          setGameState('timeover');
+          return 0;
+        }
+        return t - 1;
+      });
+    }, 1000);
+
+    const handleKeyDown = (e) => {
+      game.keys[e.key.toLowerCase()] = true;
+    };
+
+    const handleKeyUp = (e) => {
+      game.keys[e.key.toLowerCase()] = false;
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('keyup', handleKeyUp);
+
+    const createParticles = (x, y, color, count = 6) => {
+      for (let i = 0; i < count; i++) {
+        const angle = (Math.PI * 2 * i) / count;
+        game.particles.push({
+          x, y,
+          vx: Math.cos(angle) * 2,
+          vy: Math.sin(angle) * 2,
+          life: 20,
+          color
+        });
+      }
+    };
+
+    const checkCollision = (rect1, rect2) => {
+      return rect1.x < rect2.x + rect2.width &&
+             rect1.x + rect1.width > rect2.x &&
+             rect1.y < rect2.y + rect2.height &&
+             rect1.y + rect1.height > rect2.y;
+    };
+
+    let animationId;
+    const gameLoop = () => {
+      game.frame++;
+
+      // Clear canvas
+      ctx.fillStyle = '#90d090';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      // Draw grass pattern
+      ctx.fillStyle = '#7ab87a';
+      for (let i = 0; i < 20; i++) {
+        for (let j = 0; j < 15; j++) {
+          if ((i + j) % 2 === 0) {
+            ctx.fillRect(i * 40, j * 40, 40, 40);
+          }
+        }
+      }
+
+      // Move player
+      const p = game.player;
+      let newX = p.x;
+      let newY = p.y;
+
+      if (game.keys['w'] || game.keys['arrowup']) newY -= p.speed;
+      if (game.keys['s'] || game.keys['arrowdown']) newY += p.speed;
+      if (game.keys['a'] || game.keys['arrowleft']) newX -= p.speed;
+      if (game.keys['d'] || game.keys['arrowright']) newX += p.speed;
+
+      const oldX = p.x;
+      const oldY = p.y;
+      p.x = newX;
+      p.y = newY;
+
+      // Boundary collision
+      p.x = Math.max(0, Math.min(canvas.width - p.width, p.x));
+      p.y = Math.max(0, Math.min(canvas.height - p.height, p.y));
+
+      // Obstacle collision
+      game.obstacles.forEach(obs => {
+        if (checkCollision(p, obs)) {
+          p.x = oldX;
+          p.y = oldY;
+        }
+      });
+
+      // Update chickens
+      game.chickens.forEach(chicken => {
+        if (chicken.caught || chicken.escaped) return;
+
+        // Check if player is near
+        const dist = Math.hypot(p.x - chicken.x, p.y - chicken.y);
+        if (dist < 70 && dist > 30) {
+          chicken.scared = true;
+          const angle = Math.atan2(chicken.y - p.y, chicken.x - p.x);
+          chicken.vx = Math.cos(angle) * chicken.speed * 1.2;
+          chicken.vy = Math.sin(angle) * chicken.speed * 1.2;
+        } else {
+          chicken.scared = false;
+        }
+
+        // Random movement when not scared
+        if (!chicken.scared && Math.random() < 0.02) {
+          chicken.vx = (Math.random() - 0.5) * chicken.speed;
+          chicken.vy = (Math.random() - 0.5) * chicken.speed;
+        }
+
+        chicken.x += chicken.vx;
+        chicken.y += chicken.vy;
+
+        // Bounce off walls
+        if (chicken.x < 0 || chicken.x > canvas.width - chicken.width) {
+          chicken.vx *= -1;
+          chicken.x = Math.max(0, Math.min(canvas.width - chicken.width, chicken.x));
+        }
+        if (chicken.y < 0 || chicken.y > canvas.height - chicken.height) {
+          chicken.vy *= -1;
+          chicken.y = Math.max(0, Math.min(canvas.height - chicken.height, chicken.y));
+        }
+
+        // Bounce off obstacles
+        game.obstacles.forEach(obs => {
+          if (checkCollision(chicken, obs)) {
+            chicken.vx *= -1;
+            chicken.vy *= -1;
+            chicken.x -= chicken.vx;
+            chicken.y -= chicken.vy;
+          }
+        });
+
+        // Check exits
+        game.exits.forEach(exit => {
+          if (checkCollision(chicken, exit) && !chicken.caught) {
+            chicken.escaped = true;
+            createParticles(chicken.x, chicken.y, '#ff6b6b', 10);
+            setLives(l => {
+              const newLives = l - 1;
+              if (newLives <= 0) {
+                setGameState('gameover');
+              }
+              return newLives;
+            });
+          }
+        });
+
+        // Catch chicken - easier catching
+        if (!p.holding && dist < 40 && !chicken.escaped) {
+          p.holding = chicken;
+          chicken.caught = true;
+          createParticles(chicken.x, chicken.y, chicken.color);
+        }
+      });
+
+      // Drop chicken in cage
+      if (p.holding && checkCollision(p, game.cage)) {
+        createParticles(game.cage.x + 50, game.cage.y + 40, '#ffd700', 12);
+        p.holding = null;
+        setCaughtChickens(c => {
+          const newCount = c + 1;
+          setScore(s => s + 100);
+          if (newCount >= chickenGoal) {
+            setGameState('levelcomplete');
+          }
+          return newCount;
+        });
+      }
+
+      // Update particles
+      game.particles = game.particles.filter(part => {
+        part.x += part.vx;
+        part.y += part.vy;
+        part.vx *= 0.95;
+        part.vy *= 0.95;
+        part.life--;
+        return part.life > 0;
+      });
+
+      // Draw exits
+      game.exits.forEach(exit => {
+        ctx.fillStyle = '#8b4513';
+        ctx.fillRect(exit.x, exit.y, exit.width, exit.height);
+        ctx.fillStyle = '#000';
+        ctx.font = 'bold 20px Arial';
+        ctx.textAlign = 'center';
+        ctx.fillText('🚪', exit.x + exit.width / 2, exit.y + exit.height / 2 + 7);
+      });
+
+      // Draw cage
+      ctx.strokeStyle = '#8b4513';
+      ctx.lineWidth = 4;
+      ctx.strokeRect(game.cage.x, game.cage.y, game.cage.width, game.cage.height);
+      ctx.fillStyle = '#f4a460';
+      ctx.fillRect(game.cage.x, game.cage.y, game.cage.width, game.cage.height);
+      
+      for (let i = 0; i < 5; i++) {
+        ctx.strokeStyle = '#654321';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(game.cage.x + i * 20 + 10, game.cage.y);
+        ctx.lineTo(game.cage.x + i * 20 + 10, game.cage.y + game.cage.height);
+        ctx.stroke();
+      }
+
+      ctx.fillStyle = '#000';
+      ctx.font = 'bold 16px Arial';
+      ctx.textAlign = 'center';
+      ctx.fillText('🏠', game.cage.x + game.cage.width / 2, game.cage.y + 25);
+
+      // Draw obstacles
+      game.obstacles.forEach(obs => {
+        ctx.fillStyle = '#8b4513';
+        ctx.fillRect(obs.x, obs.y, obs.width, obs.height);
+        ctx.strokeStyle = '#654321';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(obs.x, obs.y, obs.width, obs.height);
+      });
+
+      // Draw particles
+      game.particles.forEach(part => {
+        ctx.globalAlpha = part.life / 20;
+        ctx.fillStyle = part.color;
+        ctx.fillRect(part.x - 3, part.y - 3, 6, 6);
+        ctx.globalAlpha = 1;
+      });
+
+      // Draw chickens
+      game.chickens.forEach(chicken => {
+        if (chicken.escaped || (chicken.caught && chicken !== p.holding)) return;
+
+        const drawChicken = (x, y, scale = 1) => {
+          ctx.save();
+          ctx.translate(x, y);
+          ctx.scale(scale, scale);
+
+          // Body
+          ctx.fillStyle = chicken.color;
+          ctx.beginPath();
+          ctx.ellipse(0, 0, 15, 12, 0, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Wing
+          ctx.fillStyle = chicken.scared ? '#ff6b6b' : chicken.color;
+          ctx.beginPath();
+          ctx.ellipse(-8, -2, 8, 6, -0.3, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Head
+          ctx.fillStyle = chicken.color;
+          ctx.beginPath();
+          ctx.arc(-10, -8, 8, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Beak
+          ctx.fillStyle = '#ffa500';
+          ctx.beginPath();
+          ctx.moveTo(-16, -8);
+          ctx.lineTo(-20, -8);
+          ctx.lineTo(-16, -5);
+          ctx.closePath();
+          ctx.fill();
+
+          // Eye
+          ctx.fillStyle = '#000';
+          ctx.beginPath();
+          ctx.arc(-12, -10, 2, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Comb
+          ctx.fillStyle = '#ff0000';
+          ctx.beginPath();
+          ctx.moveTo(-10, -16);
+          ctx.lineTo(-12, -12);
+          ctx.lineTo(-10, -12);
+          ctx.lineTo(-8, -16);
+          ctx.closePath();
+          ctx.fill();
+
+          // Legs
+          ctx.strokeStyle = '#ffa500';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(-5, 10);
+          ctx.lineTo(-5, 15);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.moveTo(5, 10);
+          ctx.lineTo(5, 15);
+          ctx.stroke();
+
+          ctx.restore();
+        };
+
+        if (chicken !== p.holding) {
+          drawChicken(chicken.x + chicken.width / 2, chicken.y + chicken.height / 2);
+        }
+      });
+
+      // Draw player
+      ctx.save();
+      ctx.translate(p.x + p.width / 2, p.y + p.height / 2);
+
+      // Body
+      ctx.fillStyle = '#4a90e2';
+      ctx.fillRect(-20, -15, 40, 45);
+
+      // Head
+      ctx.fillStyle = '#ffdbac';
+      ctx.beginPath();
+      ctx.arc(0, -20, 12, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Eyes
+      ctx.fillStyle = '#000';
+      ctx.beginPath();
+      ctx.arc(-4, -22, 2, 0, Math.PI * 2);
+      ctx.arc(4, -22, 2, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Arms
+      ctx.strokeStyle = '#ffdbac';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(-20, 0);
+      ctx.lineTo(-28, 10);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(20, 0);
+      ctx.lineTo(28, 10);
+      ctx.stroke();
+
+      // Legs
+      ctx.strokeStyle = '#4a90e2';
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.moveTo(-8, 30);
+      ctx.lineTo(-8, 40);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(8, 30);
+      ctx.lineTo(8, 40);
+      ctx.stroke();
+
+      ctx.restore();
+
+      // Draw held chicken
+      if (p.holding) {
+        const drawChicken = (x, y, scale = 1) => {
+          ctx.save();
+          ctx.translate(x, y);
+          ctx.scale(scale, scale);
+          ctx.fillStyle = p.holding.color;
+          ctx.beginPath();
+          ctx.ellipse(0, 0, 12, 10, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = p.holding.color;
+          ctx.beginPath();
+          ctx.arc(-8, -6, 6, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#ffa500';
+          ctx.beginPath();
+          ctx.moveTo(-12, -6);
+          ctx.lineTo(-16, -6);
+          ctx.lineTo(-12, -4);
+          ctx.closePath();
+          ctx.fill();
+          ctx.fillStyle = '#000';
+          ctx.beginPath();
+          ctx.arc(-9, -8, 1.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        };
+        drawChicken(p.x + p.width / 2, p.y + 10, 0.8);
+      }
+
+      animationId = requestAnimationFrame(gameLoop);
+    };
+
+    gameLoop();
+
+    return () => {
+      cancelAnimationFrame(animationId);
+      clearInterval(timerInterval);
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('keyup', handleKeyUp);
+    };
+  }, [gameState, chickenGoal]);
+
+  return (
+    <div className="flex flex-col items-center justify-center min-h-screen bg-gradient-to-br from-green-400 via-blue-400 to-purple-500 p-4">
+      {gameState === 'menu' && (
+        <div className="text-center space-y-6 bg-white/90 p-8 rounded-xl shadow-2xl max-w-md">
+          <h1 className="text-5xl font-bold text-orange-600 mb-2">🐔 BEKSTVO IZ</h1>
+          <h2 className="text-4xl font-bold text-orange-500">KOKOŠINJCA</h2>
+          <p className="text-lg text-gray-700">Uhvati sve piliće pre nego što pobegnu!</p>
+          <button
+            onClick={startGame}
+            className="mt-6 px-8 py-4 bg-orange-500 hover:bg-orange-600 text-white text-2xl font-bold rounded-lg transition-all transform hover:scale-105 shadow-lg"
+          >
+            POČNI IGRU
+          </button>
+          <div className="text-sm text-gray-600 mt-4 space-y-2 text-left">
+            <p>🎮 <strong>WASD</strong> ili <strong>Strelice</strong> za kretanje</p>
+            <p>🐤 Priđi piliću da ga uhvatiš</p>
+            <p>🏠 Odnesi ga u kokošinjac</p>
+            <p>⚠️ Ne dozvoli da pobegnu kroz vrata!</p>
+          </div>
+        </div>
+      )}
+
+      {gameState === 'playing' && (
+        <div className="relative">
+          <div className="absolute -top-16 left-0 right-0 flex justify-between text-white font-bold text-xl">
+            <div className="flex items-center gap-2 bg-blue-600/80 px-4 py-2 rounded-lg">
+              <Trophy className="w-6 h-6 text-yellow-300" />
+              <span>Nivo {level}</span>
+            </div>
+            <div className="flex items-center gap-2 bg-purple-600/80 px-4 py-2 rounded-lg">
+              <Star className="w-6 h-6 text-yellow-300" />
+              <span>{score}</span>
+            </div>
+            <div className="flex items-center gap-2 bg-red-600/80 px-4 py-2 rounded-lg">
+              <Heart className="w-6 h-6" />
+              <span>{lives}</span>
+            </div>
+          </div>
+          <div className="absolute -bottom-16 left-0 right-0 flex justify-between text-white font-bold text-lg">
+            <div className="bg-green-600/80 px-4 py-2 rounded-lg">
+              🐔 Uhvaćeno: {caughtChickens}/{chickenGoal}
+            </div>
+            <div className="bg-orange-600/80 px-4 py-2 rounded-lg">
+              ⏱️ Vreme: {timeLeft}s
+            </div>
+          </div>
+          <canvas
+            ref={canvasRef}
+            className="border-4 border-white rounded-lg shadow-2xl"
+          />
+        </div>
+      )}
+
+      {gameState === 'levelcomplete' && (
+        <div className="text-center space-y-6 bg-white/90 p-8 rounded-xl shadow-2xl">
+          <h1 className="text-5xl font-bold text-green-600">🎉 NIVO ZAVRŠEN!</h1>
+          <div className="text-2xl text-gray-700 space-y-2">
+            <p>⭐ Skor: {score}</p>
+            <p>🏆 Nivo: {level}</p>
+          </div>
+          <button
+            onClick={nextLevel}
+            className="mt-6 px-8 py-4 bg-green-500 hover:bg-green-600 text-white text-xl font-bold rounded-lg transition-all transform hover:scale-105"
+          >
+            SLEDEĆI NIVO
+          </button>
+        </div>
+      )}
+
+      {(gameState === 'gameover' || gameState === 'timeover') && (
+        <div className="text-center space-y-6 bg-white/90 p-8 rounded-xl shadow-2xl">
+          <h1 className="text-5xl font-bold text-red-600">GAME OVER</h1>
+          <p className="text-xl text-gray-700">
+            {gameState === 'timeover' ? '⏱️ Vreme je isteklo!' : '💔 Izgubio si sve živote!'}
+          </p>
+          <div className="text-2xl text-gray-700 space-y-2">
+            <p>⭐ Finalni Skor: {score}</p>
+            <p>🏆 Dostigao si Nivo: {level}</p>
+          </div>
+          <button
+            onClick={startGame}
+            className="mt-6 px-8 py-4 bg-orange-500 hover:bg-orange-600 text-white text-xl font-bold rounded-lg transition-all transform hover:scale-105"
+          >
+            IGRAJ PONOVO
+          </button>
+        </div>
+      )}
+    </div>
+  );
+};
+
+export default ChickenEscapeGame;
